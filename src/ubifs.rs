@@ -85,14 +85,25 @@ fn valid_name(d: &[u8]) -> Result<String, String> {
     Ok(s.to_string())
 }
 
-pub fn extract(lebs: &BTreeMap<u32, Vec<u8>>) -> Result<Files, String> {
-    let superblock = node(lebs.get(&0).ok_or("UBIFS superblock is missing")?, 0)?;
-    if superblock[NODE_HEADER + 3] != 0 {
+pub fn extract(lebs: &[Vec<u8>]) -> Result<Files, String> {
+    extract_files(lebs, None)
+}
+
+pub fn extract_root_file(lebs: &[Vec<u8>], name: &str) -> Result<Option<Vec<u8>>, String> {
+    Ok(extract_files(lebs, Some(name))?.remove(name))
+}
+
+fn extract_files(lebs: &[Vec<u8>], root_file: Option<&str>) -> Result<Files, String> {
+    let superblock = node(lebs.first().ok_or("UBIFS superblock is missing")?, 0)?;
+    let key_format = superblock
+        .get(NODE_HEADER + 3)
+        .ok_or("UBIFS superblock is truncated")?;
+    if *key_format != 0 {
         return Err("unsupported UBIFS key format".into());
     }
     let mut master: Option<&[u8]> = None;
-    for index in [1u32, 2u32] {
-        let leb = match lebs.get(&index) {
+    for index in [1, 2] {
+        let leb = match lebs.get(index) {
             Some(l) => l,
             None => continue,
         };
@@ -128,12 +139,11 @@ pub fn extract(lebs: &BTreeMap<u32, Vec<u8>>) -> Result<Files, String> {
             return Err("UBIFS index contains duplicate references".into());
         }
         let leb = lebs
-            .get(&lnum)
+            .get(lnum as usize)
             .ok_or_else(|| {
                 format!(
-                    "UBIFS index references missing LEB {lnum}; volume has {} LEBs: {:?}",
-                    lebs.len(),
-                    lebs.keys().take(8).collect::<Vec<_>>()
+                    "UBIFS index references missing LEB {lnum}; volume has {} LEBs",
+                    lebs.len()
                 )
             })?;
         let n = node(leb, offset)?;
@@ -178,13 +188,14 @@ pub fn extract(lebs: &BTreeMap<u32, Vec<u8>>) -> Result<Files, String> {
             other => return Err(format!("unexpected UBIFS node type {other} in index")),
         }
     }
-    build_files(&dents, &sizes, &chunks)
+    build_files(&dents, &sizes, &chunks, root_file)
 }
 
 fn build_files(
     dents: &BTreeMap<(u64, String), u64>,
     sizes: &BTreeMap<u64, usize>,
     chunks: &BTreeMap<(u64, u32), &[u8]>,
+    root_file: Option<&str>,
 ) -> Result<Files, String> {
     let mut files = Files::new();
     let mut todo = vec![(1u64, String::new())];
@@ -194,7 +205,7 @@ fn build_files(
             return Err("UBIFS directory tree contains a cycle".into());
         }
         for ((p, name), ino) in dents {
-            if *p != parent || *ino == 0 {
+            if *p != parent || *ino == 0 || root_file.is_some_and(|wanted| wanted != name.as_str()) {
                 continue;
             }
             let path = if prefix.is_empty() {
@@ -219,7 +230,7 @@ fn build_files(
                             return Err(format!("{path} block exceeds file size"));
                         }
                         let decoded = decompress(
-                            &n[48..],
+                            n.get(48..).ok_or("UBIFS data node is truncated")?,
                             le32(n, 40)? as usize,
                             le16(n, 44)?,
                         )?;
@@ -228,9 +239,38 @@ fn build_files(
                     }
                     files.insert(path, out);
                 }
-                None => todo.push((*ino, path)),
+                None if root_file.is_none() => todo.push((*ino, path)),
+                None => return Err(format!("{path} is not a regular UBIFS file")),
             }
         }
     }
     Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn root_file_extraction_skips_unrelated_large_files() {
+        let name = "config_hs_bak.xml";
+        let data = b"backup configuration";
+        let dents = BTreeMap::from([((1, "unrelated.bin".to_string()), 10), ((1, name.into()), 11)]);
+        let sizes = BTreeMap::from([(10, MAX_FILE + 1), (11, data.len())]);
+        let mut node = vec![0; 48];
+        node[40..44].copy_from_slice(&(data.len() as u32).to_le_bytes());
+        node.extend_from_slice(data);
+        let chunks = BTreeMap::from([((11, 0), node.as_slice())]);
+
+        let selected = build_files(&dents, &sizes, &chunks, Some(name)).unwrap();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[name].as_slice(), data);
+        assert!(build_files(&dents, &sizes, &chunks, Some("absent.xml"))
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            build_files(&dents, &sizes, &chunks, None).unwrap_err(),
+            "unrelated.bin exceeds the size limit"
+        );
+    }
 }
