@@ -4,7 +4,9 @@ mod calib;
 mod crc;
 mod env;
 mod layout;
+mod mac;
 mod profile;
+mod source;
 mod ubi;
 mod ubifs;
 mod xml;
@@ -40,18 +42,24 @@ fn load_env(args: &[String]) -> Result<EnvSet, String> {
 fn extract(
     args: &[String],
     model: &profile::Model,
-) -> Result<(ubi::Image, profile::Extracted), String> {
+) -> Result<(Option<ubi::Image>, Vec<layout::Section>), String> {
     let env = if model.requires_env {
-        load_env(args)?
+        Some(load_env(args)?)
     } else {
-        EnvSet {
-            variables: Default::default(),
-        }
+        None
     };
-    let device = read_file(&arg_value(args, "--device")?)?;
-    let image = ubi::parse(&device)?;
-    let extracted = (model.extract)(&env, &image)?;
-    Ok((image, extracted))
+    let device = if model.requires_device {
+        let raw = read_file(&arg_value(args, "--device")?)?;
+        Some(ubi::parse(&raw)?)
+    } else {
+        None
+    };
+    let input = profile::Input {
+        env: env.as_ref(),
+        device: device.as_ref(),
+    };
+    let sections = (model.extract)(&input)?;
+    Ok((device, sections))
 }
 
 fn run(args: &[String]) -> Result<String, String> {
@@ -59,8 +67,7 @@ fn run(args: &[String]) -> Result<String, String> {
         Some("build") => {
             let model = profile::model(&arg_value(args, "--model")?)?;
             let output = arg_value(args, "-o")?;
-            let (_, extracted) = extract(args, model)?;
-            let sections = profile::sections(&extracted)?;
+            let (_, sections) = extract(args, model)?;
             let bin = layout::build(model.image_size, &sections)?;
             std::fs::write(&output, &bin)
                 .map_err(|e| format!("cannot write {output}: {e}"))?;
@@ -84,61 +91,43 @@ fn run(args: &[String]) -> Result<String, String> {
         }
         Some("dump") => {
             let model = profile::model(&arg_value(args, "--model")?)?;
-            let (image, extracted) = extract(args, model)?;
-            let mut report = format!("model: {}\n", model.name);
-            report.push_str(&format!(
-                "ubi: peb={} leb={} volumes={:?}\n",
-                image.peb_size,
-                image.leb_size,
-                image.volumes.keys().collect::<Vec<_>>()
-            ));
-            let i = &extracted.identity;
-            let mac = |m: &Option<[u8; 6]>| match m {
-                Some(a) => format!(
-                    "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
-                    a[0], a[1], a[2], a[3], a[4], a[5]
-                ),
-                None => "-".into(),
-            };
-            report.push_str(&format!(
-                "base_mac={} count={} epon_mac={}\n",
-                mac(&i.base_mac),
-                i.mac_count,
-                mac(&i.epon_mac)
-            ));
-            for (name, value) in [
-                ("pon_sn", &i.pon_sn),
-                ("device_sn", &i.device_sn),
-                ("fpga_ciphertext", &extracted.fpga_ciphertext),
-            ] {
-                report.push_str(&format!("  {name}: {}\n", value.as_deref().unwrap_or("-")));
-            }
-            for (name, data) in [
-                ("wifi0", &extracted.wifi0),
-                ("wifi1", &extracted.wifi1),
-                ("bosa", &extracted.bosa),
-                ("bosa_olt", &extracted.bosa_olt),
-                ("fpga", &extracted.fpga),
-            ] {
+            let (image, sections) = extract(args, model)?;
+            let mut report = format!("model: {} ({} bytes)\n", model.name, model.image_size);
+            if let Some(image) = &image {
                 report.push_str(&format!(
-                    "  {}: {} bytes\n",
-                    name,
-                    data.as_ref().map_or(0, |d| d.len())
+                    "ubi: peb={} leb={} volumes={:?}\n",
+                    image.peb_size,
+                    image.leb_size,
+                    image.volumes.keys().collect::<Vec<_>>()
                 ));
             }
-            let sections = profile::sections(&extracted)?;
-            report.push_str(&format!("sections: {}\n", sections.len()));
+            for section in &sections {
+                let spec = layout::field(section.name)?;
+                let value = layout::format_section(section)?;
+                report.push_str(&format!(
+                    "  0x{:06x}  {:<22} {}\n",
+                    spec.offset, spec.name, value
+                ));
+            }
             Ok(report)
         }
         _ => {
             let models: Vec<_> = profile::MODELS.iter().map(|model| model.name).collect();
-            let env_models: Vec<_> = profile::MODELS.iter()
+            let env_models: Vec<_> = profile::MODELS
+                .iter()
                 .filter(|model| model.requires_env)
                 .map(|model| model.name)
                 .collect();
+            let device_models: Vec<_> = profile::MODELS
+                .iter()
+                .filter(|model| model.requires_device)
+                .map(|model| model.name)
+                .collect();
             Err(format!(
-                "usage: rtl9617c-factory <build|dump> --model <{}> --device <file> [--env <file> [--env2 <file>]] [-o <out.bin>]\n--env is required for {}",
-                models.join("|"), env_models.join(", ")
+                "usage: rtl9617c-factory <build|dump> --model <{}> [--env <file> [--env2 <file>]] [--device <file>] [-o <out.bin>]\n--env required: {}\n--device required: {}",
+                models.join("|"),
+                env_models.join(", "),
+                device_models.join(", ")
             ))
         }
     }
@@ -168,14 +157,14 @@ mod tests {
     }
 
     #[test]
-    fn env_requirement_is_model_specific() {
+    fn input_requirements_are_model_specific() {
         for command in ["build", "dump"] {
             let mut args: Vec<_> = [command, "--model", "", "-o", "unused.bin"]
                 .into_iter()
                 .map(str::to_string)
                 .collect();
             for (model, required) in [
-                ("tianyi-tyfza1-2p5g", "--env"),
+                ("tianyi-tyfza1-2p5g", "--device"),
                 ("youhua-pt1500-h10-ct-2p5g", "--env"),
                 ("youhua-pt1570-h10-cu-2p5g", "--device"),
             ] {

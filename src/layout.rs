@@ -1,20 +1,31 @@
+use crate::mac;
+
+#[derive(Clone, Copy)]
+pub enum FieldKind {
+    MacCount,
+    Mac,
+    Ascii,
+    Bytes,
+}
+
 pub struct Field {
     pub name: &'static str,
     pub offset: u32,
     pub capacity: u32,
+    pub kind: FieldKind,
 }
 
 pub const FIELDS: &[Field] = &[
-    Field { name: "BASE_MAC", offset: 0x1000, capacity: 0x10 },
-    Field { name: "EPON_MAC", offset: 0x1010, capacity: 0x06 },
-    Field { name: "PON_SN", offset: 0x1020, capacity: 0x10 },
-    Field { name: "DEVICE_SN", offset: 0x1030, capacity: 0x20 },
-    Field { name: "WIFI_CAL_RADIO0", offset: 0x2000, capacity: 0x1000 },
-    Field { name: "WIFI_CAL_RADIO1", offset: 0x3000, capacity: 0x1000 },
-    Field { name: "BOSA_CALIBRATION", offset: 0x4000, capacity: 0x0800 },
-    Field { name: "BOSA_OLT_CALIBRATION", offset: 0x4800, capacity: 0x0400 },
-    Field { name: "FPGA_CIPHERTEXT", offset: 0x4C00, capacity: 0x0080 },
-    Field { name: "FPGA_IMAGE", offset: 0x10000, capacity: 0x7E0000 },
+    Field { name: "BASE_MAC", offset: 0x1000, capacity: 0x10, kind: FieldKind::MacCount },
+    Field { name: "EPON_MAC", offset: 0x1010, capacity: 0x06, kind: FieldKind::Mac },
+    Field { name: "PON_SN", offset: 0x1020, capacity: 0x10, kind: FieldKind::Ascii },
+    Field { name: "DEVICE_SN", offset: 0x1030, capacity: 0x20, kind: FieldKind::Ascii },
+    Field { name: "WIFI_CAL_RADIO0", offset: 0x2000, capacity: 0x1000, kind: FieldKind::Bytes },
+    Field { name: "WIFI_CAL_RADIO1", offset: 0x3000, capacity: 0x1000, kind: FieldKind::Bytes },
+    Field { name: "BOSA_CALIBRATION", offset: 0x4000, capacity: 0x0800, kind: FieldKind::Bytes },
+    Field { name: "BOSA_OLT_CALIBRATION", offset: 0x4800, capacity: 0x0400, kind: FieldKind::Bytes },
+    Field { name: "FPGA_CIPHERTEXT", offset: 0x4C00, capacity: 0x0080, kind: FieldKind::Ascii },
+    Field { name: "FPGA_IMAGE", offset: 0x10000, capacity: 0x7E0000, kind: FieldKind::Bytes },
 ];
 
 pub fn field(name: &str) -> Result<&'static Field, String> {
@@ -40,6 +51,55 @@ pub fn encode_string(value: &str, capacity: usize) -> Result<Vec<u8>, String> {
 pub struct Section {
     pub name: &'static str,
     pub data: Vec<u8>,
+}
+
+pub fn section_mac(name: &'static str, address: [u8; 6]) -> Section {
+    Section {
+        name,
+        data: address.to_vec(),
+    }
+}
+
+pub fn section_mac_count(name: &'static str, address: [u8; 6], count: u32) -> Section {
+    let mut data = address.to_vec();
+    data.extend_from_slice(&count.to_le_bytes());
+    Section { name, data }
+}
+
+pub fn section_string(name: &'static str, value: &str) -> Result<Section, String> {
+    let spec = field(name)?;
+    Ok(Section {
+        name,
+        data: encode_string(value, spec.capacity as usize)?,
+    })
+}
+
+pub fn format_section(section: &Section) -> Result<String, String> {
+    let spec = field(section.name)?;
+    Ok(match spec.kind {
+        FieldKind::MacCount => {
+            if section.data.len() != 10 {
+                format!("{} bytes", section.data.len())
+            } else {
+                let address: [u8; 6] = section.data[0..6].try_into().unwrap();
+                let count = u32::from_le_bytes(section.data[6..10].try_into().unwrap());
+                format!("{} (count={count})", mac::format(address))
+            }
+        }
+        FieldKind::Mac => {
+            if section.data.len() != 6 {
+                format!("{} bytes", section.data.len())
+            } else {
+                let address: [u8; 6] = section.data[0..6].try_into().unwrap();
+                mac::format(address)
+            }
+        }
+        FieldKind::Ascii => {
+            let trimmed = section.data.strip_suffix(&[0]).unwrap_or(&section.data);
+            String::from_utf8_lossy(trimmed).into_owned()
+        }
+        FieldKind::Bytes => format!("{} bytes", section.data.len()),
+    })
 }
 
 pub fn build(image_size: usize, sections: &[Section]) -> Result<Vec<u8>, String> {
@@ -114,11 +174,19 @@ mod tests {
     #[test]
     fn places_fpga_ciphertext_at_0x4c00() {
         let key = "01020304,05060708,090a0b0c,0d0e0f10,11121314,15161718,191a1b1c,1d1e1f20";
-        let data = encode_string(key, field("FPGA_CIPHERTEXT").unwrap().capacity as usize).unwrap();
-        let image = build(0x5000, &[Section { name: "FPGA_CIPHERTEXT", data }]).unwrap();
+        let section = section_string("FPGA_CIPHERTEXT", key).unwrap();
+        let image = build(0x5000, &[section]).unwrap();
         assert_eq!(&image[0x4C00..0x4C00 + key.len()], key.as_bytes());
         assert_eq!(image[0x4C00 + key.len()], 0);
         assert_eq!(image[0x4C00 + key.len() + 1], 0xff);
+    }
+
+    #[test]
+    fn formats_sections() {
+        let mac_cnt = section_mac_count("BASE_MAC", [0xd0, 0x5b, 0xcb, 0x9c, 0x9b, 0xf0], 3);
+        assert_eq!(format_section(&mac_cnt).unwrap(), "d0:5b:cb:9c:9b:f0 (count=3)");
+        let sn = section_string("PON_SN", "TYZDD0046AB9").unwrap();
+        assert_eq!(format_section(&sn).unwrap(), "TYZDD0046AB9");
     }
 
     #[test]

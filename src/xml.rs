@@ -57,6 +57,29 @@ pub fn optional_field(text: &str, key: &str) -> Option<String> {
     field_at(text, key)
 }
 
+pub fn chain_field(text: &str, chain_name: &str, key: &str) -> Option<String> {
+    let marker = format!("<chain chainName=\"{chain_name}\">");
+    let start = text.find(&marker)?;
+    let remainder = &text[start + marker.len()..];
+    let end = remainder.find("</chain>")?;
+    optional_field(&remainder[..end], key).filter(|value| !value.is_empty())
+}
+
+pub fn require_wrapped(
+    text: &str,
+    open_tag: &str,
+    close_tag: &str,
+    label: &str,
+) -> Result<(), String> {
+    if text.contains('\0')
+        || !text.trim_start().starts_with(open_tag)
+        || !text.trim_end().ends_with(close_tag)
+    {
+        return Err(format!("{label} XML is incomplete or unrecognized"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -67,5 +90,22 @@ mod tests {
         assert_eq!(field(doc, "ELAN_MAC_ADDR").unwrap(), "d05bcb9c9bf0");
         assert_eq!(field(doc, "X").unwrap(), "a&b\"c");
         assert!(field(doc, "NOPE").is_err());
+    }
+
+    #[test]
+    fn extracts_chain_field() {
+        let doc = r#"<Root><chain chainName="EPON_LLID_TBL"><Value Name="macAddr" Value="a857ba53c780"/></chain></Root>"#;
+        assert_eq!(
+            chain_field(doc, "EPON_LLID_TBL", "macAddr").as_deref(),
+            Some("a857ba53c780")
+        );
+        assert_eq!(chain_field(doc, "OTHER", "macAddr"), None);
+    }
+
+    #[test]
+    fn validates_wrapped_xml() {
+        assert!(require_wrapped("<A>\n</A>\n", "<A>", "</A>", "test.xml").is_ok());
+        assert!(require_wrapped("<A>\0</A>", "<A>", "</A>", "test.xml").is_err());
+        assert!(require_wrapped("<A>", "<A>", "</A>", "test.xml").is_err());
     }
 }

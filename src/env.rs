@@ -50,33 +50,37 @@ fn parse(data: &[u8]) -> Option<(u8, BTreeMap<String, String>)> {
     Some((data[4], map))
 }
 
-pub fn parse_mac(value: &str) -> Result<[u8; 6], String> {
-    let hex: String = value.chars().filter(|c| *c != ':').collect();
-    if hex.len() != 12 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err(format!("invalid MAC value: {value}"));
-    }
-    let mut mac = [0u8; 6];
-    for (i, byte) in mac.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).map_err(|e| e.to_string())?;
-    }
-    Ok(mac)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn encode_env(flags: u8, vars: &[(&str, &str)]) -> Vec<u8> {
+        let mut body = Vec::new();
+        for (k, v) in vars {
+            body.extend_from_slice(k.as_bytes());
+            body.push(b'=');
+            body.extend_from_slice(v.as_bytes());
+            body.push(0);
+        }
+        body.resize(64, 0);
+        let mut out = zlib(&body).to_le_bytes().to_vec();
+        out.push(flags);
+        out.extend_from_slice(&body);
+        out
+    }
+
     #[test]
-    fn mac_formats() {
-        assert_eq!(
-            parse_mac("d0:5b:cb:9c:9b:f0").unwrap(),
-            [0xd0, 0x5b, 0xcb, 0x9c, 0x9b, 0xf0]
-        );
-        assert_eq!(
-            parse_mac("d05bcb9c9bf0").unwrap(),
-            [0xd0, 0x5b, 0xcb, 0x9c, 0x9b, 0xf0]
-        );
-        assert!(parse_mac("d05bcb9c9b").is_err());
-        assert!(parse_mac("zz5bcb9c9bf0").is_err());
+    fn selects_highest_valid_flags() {
+        let low = encode_env(1, &[("k", "old")]);
+        let high = encode_env(5, &[("k", "new")]);
+        let mut corrupt = encode_env(99, &[("k", "bad")]);
+        corrupt[0] ^= 0xff;
+        let set = load(&[&low, &high, &corrupt]).unwrap();
+        assert_eq!(set.get("k"), Some("new"));
+    }
+
+    #[test]
+    fn rejects_invalid_partitions() {
+        assert!(load(&[&[0xff; 64]]).is_err());
     }
 }
