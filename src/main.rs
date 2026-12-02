@@ -37,15 +37,29 @@ fn load_env(args: &[String]) -> Result<EnvSet, String> {
     env::load(&refs)
 }
 
+fn extract(
+    args: &[String],
+    model: &profile::Model,
+) -> Result<(ubi::Image, profile::Extracted), String> {
+    let env = if model.requires_env {
+        load_env(args)?
+    } else {
+        EnvSet {
+            variables: Default::default(),
+        }
+    };
+    let device = read_file(&arg_value(args, "--device")?)?;
+    let image = ubi::parse(&device)?;
+    let extracted = (model.extract)(&env, &image)?;
+    Ok((image, extracted))
+}
+
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(|s| s.as_str()) {
         Some("build") => {
             let model = profile::model(&arg_value(args, "--model")?)?;
             let output = arg_value(args, "-o")?;
-            let env = load_env(args)?;
-            let device = read_file(&arg_value(args, "--device")?)?;
-            let image = ubi::parse(&device)?;
-            let extracted = (model.extract)(&env, &image)?;
+            let (_, extracted) = extract(args, model)?;
             let sections = profile::sections(&extracted)?;
             let bin = layout::build(model.image_size, &sections)?;
             std::fs::write(&output, &bin)
@@ -70,10 +84,7 @@ fn run(args: &[String]) -> Result<String, String> {
         }
         Some("dump") => {
             let model = profile::model(&arg_value(args, "--model")?)?;
-            let env = load_env(args)?;
-            let device = read_file(&arg_value(args, "--device")?)?;
-            let image = ubi::parse(&device)?;
-            let extracted = (model.extract)(&env, &image)?;
+            let (image, extracted) = extract(args, model)?;
             let mut report = format!("model: {}\n", model.name);
             report.push_str(&format!(
                 "ubi: peb={} leb={} volumes={:?}\n",
@@ -119,7 +130,17 @@ fn run(args: &[String]) -> Result<String, String> {
             report.push_str(&format!("sections: {}\n", sections.len()));
             Ok(report)
         }
-        _ => Err("usage: rtl9617c-factory <build|dump> --model <tianyi-tyfza1-2p5g|youhua-pt1500-h10-ct-2p5g> --env <file> [--env2 <file>] --device <file> [-o <out.bin>]".into()),
+        _ => {
+            let models: Vec<_> = profile::MODELS.iter().map(|model| model.name).collect();
+            let env_models: Vec<_> = profile::MODELS.iter()
+                .filter(|model| model.requires_env)
+                .map(|model| model.name)
+                .collect();
+            Err(format!(
+                "usage: rtl9617c-factory <build|dump> --model <{}> --device <file> [--env <file> [--env2 <file>]] [-o <out.bin>]\n--env is required for {}",
+                models.join("|"), env_models.join(", ")
+            ))
+        }
     }
 }
 
@@ -144,5 +165,26 @@ mod tests {
     #[test]
     fn usage_error() {
         assert!(run(&[]).is_err());
+    }
+
+    #[test]
+    fn env_requirement_is_model_specific() {
+        for command in ["build", "dump"] {
+            let mut args: Vec<_> = [command, "--model", "", "-o", "unused.bin"]
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+            for (model, required) in [
+                ("tianyi-tyfza1-2p5g", "--env"),
+                ("youhua-pt1500-h10-ct-2p5g", "--env"),
+                ("youhua-pt1570-h10-cu-2p5g", "--device"),
+            ] {
+                args[2] = model.to_string();
+                assert_eq!(
+                    run(&args).unwrap_err(),
+                    format!("missing required argument {required} <file>")
+                );
+            }
+        }
     }
 }
