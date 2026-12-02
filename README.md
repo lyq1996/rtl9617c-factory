@@ -54,6 +54,7 @@ rtl9617c-factory build --model youhua-pt1570-h10-cu-2p5g \
 | `0x003000` | `0x1000` | `WIFI_CAL_RADIO1` | 二进制（TYFC0003） | 2G `rtl8192xbe` 校准组装 | 区域为 `0xFF`（无） |
 | `0x004000` | `0x0800` | `BOSA_CALIBRATION` | 二进制 | `rtkbosa_k.bin`（1024B） | 区域为 `0xFF`（无） |
 | `0x004800` | `0x0400` | `BOSA_OLT_CALIBRATION` | 二进制 | `rtkoltbosa_k.bin`（588B） | 区域为 `0xFF`（无） |
+| `0x004C00` | `0x0080` | `FPGA_CIPHERTEXT` | ASCII | `config_hs.xml` `HW_OLTFPGA_CIPHERTEXT`（8 组 32-bit 十六进制，逗号分隔，71 字符 + NUL；无则保持 `0xFF`） | 区域为 `0xFF`（无） |
 | `0x010000` | `0x7E0000` | `FPGA_IMAGE` | 二进制 | `ubi_fpga` 卷原始内容（fpgafs squashfs，4317184B） | 区域为 `0xFF` |
 
 PT1570 的基础 MAC、EPON MAC、PON SN 和两段 Wi-Fi 校准采用与 TYFZA1 相同的字段来源和布局。整机 SN 和光模块校准字段保持 `0xFF`。`FPGA_IMAGE` 的偏移在 64 KiB 镜像范围之外。
@@ -75,8 +76,9 @@ Wi-Fi 校准段为原厂 `factory.uc` 组装格式，字段取自 `config_hs.xml
 - **U-Boot env**：`crc32(4B LE) + flags(1B) + data`；`data` 为 `name=value\0` 列表，CRC 校验 zlib 式。多分区（env/env2）均校验，取 flags 更大者。`kp_*` 即产线 keyparam。
 - **ubi_device 容器**：按 EC 头 `vid_hdr_offset`/`data_offset` 解析，每 PEB 校验 EC/VID CRC，同 `(vol_id, lnum)` 取 `sqnum` 较新者；卷表（vol_id `0x7FFFEFFF`）定位卷名。dynamic 卷未映射（free）的 LEB 以 `0xFF` 补齐到 `reserved_pebs`，不影响 UBIFS 提交索引。
 - **UBIFS**：从 superblock / master（LEB 1、2 取 commit 最新）沿 TNC 提交索引提取 `config_hs.xml`、`config.xml`、校准文件。压缩支持 none / LZO / zlib（raw deflate）。
-- **PT1570 配置**：通过同一个 UBIFS 索引读取器获取 `ubi_Config` 中的配置，并核对其中可用的 `config_hs_bak.xml`。对于 `ubi_apps`，只提取根目录下的 `config_hs_bak.xml`。可读副本与主配置不一致时终止，`ubi_apps` 的副本读取失败时提示并继续使用主配置。
+- **FPGA 密钥（`HW_OLTFPGA_CIPHERTEXT`）**：`tianyi-tyfza1-2p5g` 在 `ubi_Config` 卷的 `config_hs.xml` 中存有产线烧录、与单板 FPGA 96-bit CHIPID 绑定的 256-bit 硬件鉴权密钥 `HW_OLTFPGA_CIPHERTEXT`（8 组逗号分隔的 32-bit 十六进制字）。该字段属于硬件绑定产线数据而非上层业务配置，必须随 Factory bin 一并保留；否则（尤其是 Pango P2GL / Xilinx A7 一代 `0x23xxxxxx` 比特流板卡）刷机清盘后 FPGA 鉴权会失败（`auth_alarm=1` / `CipherAuth:FAIL`），导致 **FTTR 无法激活**。原配置不含该字段的机型/批次保持 `0xFF`。
 - **ubi_fpga**：卷原始内容直接搬移（洞补 `0xFF`），消费端整体写回对应卷即可。
+- **PT1570 配置**：通过同一个 UBIFS 索引读取器获取 `ubi_Config` 中的配置，并核对其中可用的 `config_hs_bak.xml`。对于 `ubi_apps`，只提取根目录下的 `config_hs_bak.xml`。可读副本与主配置不一致时终止，`ubi_apps` 的副本读取失败时提示并继续使用主配置。
 
 ## U-Boot 刷入约定
 
@@ -91,4 +93,4 @@ PT1570 使用 `rtl9617c-uboot` 的 `youhua-pt1570-h10-cu-2p5g` 目标。在 Web 
 ## 已知限制
 
 - `tianyi-tyfza1-2p5g` 无整机 SN 的产线数据源，`DEVICE_SN` 为空。
-- LOID/PLOAM/OMCI 密钥、产品型号、省份、默认 SSID/密码等上层自定义数据不入 Factory bin，由上层软件从原配置自行管理。
+- LOID/PLOAM/OMCI 密钥、产品型号、省份、默认 SSID/密码等上层自定义数据不入 Factory bin，由上层软件从原配置自行管理；但与单板硬件绑定的 `HW_OLTFPGA_CIPHERTEXT` 属于产线硬件密钥，必须保留在 Factory bin 中以确保 FTTR 可正常激活。

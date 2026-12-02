@@ -19,6 +19,7 @@ pub struct Extracted {
     pub wifi1: Option<Vec<u8>>,
     pub bosa: Option<Vec<u8>>,
     pub bosa_olt: Option<Vec<u8>>,
+    pub fpga_ciphertext: Option<String>,
     pub fpga: Option<Vec<u8>>,
 }
 
@@ -125,6 +126,13 @@ fn extract_wifi_config(hs: &str, cs: &str) -> Result<Extracted, String> {
         Some(value) => Some(parse_mac(&value)?),
         None => Some(base_mac),
     };
+    let fpga_ciphertext = optional_field(&hs, "HW_OLTFPGA_CIPHERTEXT")
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let fpga = match device.volumes.get("ubi_fpga") {
+        Some(volume) => Some(flat_lebs(volume)),
+        None => None,
+    };
     Ok(Extracted {
         identity: Identity {
             base_mac: Some(base_mac),
@@ -137,6 +145,7 @@ fn extract_wifi_config(hs: &str, cs: &str) -> Result<Extracted, String> {
         wifi1: Some(flash_calibration(hs, &RADIO1_2G, base_mac)?),
         bosa: None,
         bosa_olt: None,
+        fpga_ciphertext,
         fpga: None,
     })
 }
@@ -168,6 +177,7 @@ fn extract_youhua_pt1500_h10_ct_2p5g(env: &EnvSet, device: &UbiImage) -> Result<
         wifi1: None,
         bosa: None,
         bosa_olt: None,
+        fpga_ciphertext: None,
         fpga: None,
     })
 }
@@ -211,6 +221,13 @@ pub fn sections(extracted: &Extracted) -> Result<Vec<Section>, String> {
                 data: payload.clone(),
             });
         }
+    }
+    if let Some(text) = &extracted.fpga_ciphertext {
+        let spec = field("FPGA_CIPHERTEXT")?;
+        out.push(Section {
+            name: "FPGA_CIPHERTEXT",
+            data: encode_string(text, spec.capacity as usize)?,
+        });
     }
     if let Some(fpga) = &extracted.fpga {
         out.push(Section { name: "FPGA_IMAGE", data: fpga.clone() });

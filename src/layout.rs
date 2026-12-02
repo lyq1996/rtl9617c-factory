@@ -13,6 +13,7 @@ pub const FIELDS: &[Field] = &[
     Field { name: "WIFI_CAL_RADIO1", offset: 0x3000, capacity: 0x1000 },
     Field { name: "BOSA_CALIBRATION", offset: 0x4000, capacity: 0x0800 },
     Field { name: "BOSA_OLT_CALIBRATION", offset: 0x4800, capacity: 0x0400 },
+    Field { name: "FPGA_CIPHERTEXT", offset: 0x4C00, capacity: 0x0080 },
     Field { name: "FPGA_IMAGE", offset: 0x10000, capacity: 0x7E0000 },
 ];
 
@@ -108,6 +109,16 @@ mod tests {
             &[Section { name: "BASE_MAC", data: vec![0x41; 16] }]
         )
         .is_err());
+    }
+
+    #[test]
+    fn places_fpga_ciphertext_at_0x4c00() {
+        let key = "01020304,05060708,090a0b0c,0d0e0f10,11121314,15161718,191a1b1c,1d1e1f20";
+        let data = encode_string(key, field("FPGA_CIPHERTEXT").unwrap().capacity as usize).unwrap();
+        let image = build(0x5000, &[Section { name: "FPGA_CIPHERTEXT", data }]).unwrap();
+        assert_eq!(&image[0x4C00..0x4C00 + key.len()], key.as_bytes());
+        assert_eq!(image[0x4C00 + key.len()], 0);
+        assert_eq!(image[0x4C00 + key.len() + 1], 0xff);
     }
 
     #[test]
