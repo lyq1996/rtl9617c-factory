@@ -95,7 +95,11 @@ fn run(args: &[String]) -> Result<String, String> {
                 i.mac_count,
                 mac(&i.epon_mac)
             ));
-            for (name, value) in [("pon_sn", &i.pon_sn), ("device_sn", &i.device_sn)] {
+            for (name, value) in [
+                ("pon_sn", &i.pon_sn),
+                ("device_sn", &i.device_sn),
+                ("fpga_ciphertext", &extracted.fpga_ciphertext),
+            ] {
                 report.push_str(&format!("  {name}: {}\n", value.as_deref().unwrap_or("-")));
             }
             for (name, data) in [
