@@ -5,6 +5,7 @@ RTL9617C 平台 Factory 镜像生成工具。从原厂备份的 U-Boot `env` 或
 | model | 设备 | 镜像大小 | 必需输入 | 数据来源（RAW分区 - 子容器 - 子文件） |
 | --- | --- | --- | --- | --- |
 | `tianyi-tyfza1-2p5g` | 天邑 TYFZA1（Wi-Fi + 光校准 + FPGA） | 8 MiB | `--device` | 1. `mtd4(ubi_device)` -> `ubi_Config` -> `config_hs.xml` / `config.xml`/`rtkbosa_k.bin`/`rtkoltbosa_k.bin`；2. `mtd4(ubi_device)` -> `ubi_fpga` |
+| `tianyi-tyfca1-2p5g` | 天邑 TYFCA1（FTTR 从机，无 FPGA；Wi-Fi 校准已预置） | 64 KiB | `--device` | `mtd4(ubi_device)` -> `ubi_Config` -> `config_hs.xml` / `config.xml` / `config_hs_bak.xml` / `rtkbosa_k.bin` |
 | `youhua-pt1500-h10-ct-2p5g` | 友华 PT1500-H10（无 Wi-Fi / 无 FPGA） | 64 KiB | `--env`（可选 `--env2`） | `mtd1(env)/mtd2(env2)` -> `env` -> `kp_*` |
 | `youhua-pt1570-h10-cu-2p5g` | 友华 PT1570-H10-CU 2.5G（双频 Wi-Fi） | 64 KiB | `--device` | 1. `mtd4(ubi_device)` -> `ubi_Config` -> `config_hs.xml`/`config.xml`/`config_hs_bak.xml`；2. `mtd4(ubi_device)` -> `ubi_apps` -> `config_hs_bak.xml` |
 
@@ -23,6 +24,7 @@ rtl9617c-factory dump  --model <model> [--env <env.bin> [--env2 <env2.bin>]] [--
 
 ```sh
 rtl9617c-factory build --model tianyi-tyfza1-2p5g --device mtd4-ubi_device.bin -o tyfza1-factory.bin
+rtl9617c-factory build --model tianyi-tyfca1-2p5g --device mtd4-ubi_device.bin -o tyfca1-factory.bin
 rtl9617c-factory build --model youhua-pt1500-h10-ct-2p5g --env mtd1_env.bin --env2 mtd2_env2.bin -o pt1500-factory.bin
 rtl9617c-factory build --model youhua-pt1570-h10-cu-2p5g --device mtd4-ubi_device.bin -o pt1570-factory.bin
 ```
@@ -34,18 +36,18 @@ rtl9617c-factory build --model youhua-pt1570-h10-cu-2p5g --device mtd4-ubi_devic
 - 各字段按固定偏移存放，不随机型变化；未采集或未使用的字节保持 `0xFF`。
 - 多字节整数为小端（LE）；ASCII 字符串以 `0x00` 结尾，后续字节保持 `0xFF`。
 
-| 偏移 | 容量 | 字段 | 类型 | `tianyi-tyfza1-2p5g` | `youhua-pt1570-h10-cu-2p5g` | `youhua-pt1500-h10-ct-2p5g` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `0x001000` | `0x10` | `BASE_MAC` | 6B MAC + 4B count | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`ELAN_MAC_ADDR`，count=3） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`ELAN_MAC_ADDR`，count=3） | `mtd1(env)/mtd2(env2)` - `env` - `kp_ucaBaseMacAddr` + `kp_ulNumMacAddrs` |
-| `0x001010` | `0x06` | `EPON_MAC` | 6B MAC | `mtd4(ubi_device)` - `ubi_Config` - `config.xml`（`EPON_LLID_TBL.macAddr`，无则回退 `BASE_MAC`） | `mtd4(ubi_device)` - `ubi_Config` - `config.xml`（`EPON_LLID_TBL.macAddr`，无则回退 `BASE_MAC`） | `mtd1(env)/mtd2(env2)` - `env` - `kp_ucaBaseMacAddr`（等于 `BASE_MAC`） |
-| `0x001020` | `0x10` | `PON_SN` | ASCII | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`GPON_SN`） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`GPON_SN`） | `mtd1(env)/mtd2(env2)` - `env` - `kp_szXponSN` |
-| `0x001030` | `0x20` | `DEVICE_SN` | ASCII | `0xFF` | `0xFF` | `mtd1(env)/mtd2(env2)` - `env` - `kp_szSerialNumber` |
-| `0x002000` | `0x1000` | `WIFI_CAL_RADIO0`（5G `wlan0` 校准组装） | `TYFC0003`（284B） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml` | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（5G `wlan0` 校准组装） | `0xFF` |
-| `0x003000` | `0x1000` | `WIFI_CAL_RADIO1`（2.4G `wlan1` 校准组装） | `TYFC0003`（284B） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml` | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml` | `0xFF` |
-| `0x004000` | `0x0800` | `BOSA_CALIBRATION` | 二进制 | `mtd4(ubi_device)` - `ubi_Config` - `rtkbosa_k.bin`（1024B） | `0xFF` | `0xFF` |
-| `0x004800` | `0x0400` | `BOSA_OLT_CALIBRATION` | 二进制 | `mtd4(ubi_device)` - `ubi_Config` - `rtkoltbosa_k.bin`（588B） | `0xFF` | `0xFF` |
-| `0x004C00` | `0x0080` | `FPGA_CIPHERTEXT` (FPGA密钥) | ASCII | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`HW_OLTFPGA_CIPHERTEXT`，无则 `0xFF`） | `0xFF` | `0xFF` |
-| `0x010000` | `0x7E0000` | `FPGA_IMAGE` | 二进制 | `mtd4(ubi_device)` - `ubi_fpga` - 卷原始内容（4317184B） | 超出 64 KiB 镜像范围 | 超出 64 KiB 镜像范围 |
+| 偏移 | 容量 | 字段 | 类型 | `tianyi-tyfza1-2p5g` | `tianyi-tyfca1-2p5g` | `youhua-pt1570-h10-cu-2p5g` | `youhua-pt1500-h10-ct-2p5g` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `0x001000` | `0x10` | `BASE_MAC` | 6B MAC + 4B count | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`ELAN_MAC_ADDR`，count=3） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`ELAN_MAC_ADDR`，count=3） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`ELAN_MAC_ADDR`，count=3） | `mtd1(env)/mtd2(env2)` - `env` - `kp_ucaBaseMacAddr` + `kp_ulNumMacAddrs` |
+| `0x001010` | `0x06` | `EPON_MAC` | 6B MAC | `mtd4(ubi_device)` - `ubi_Config` - `config.xml`（`EPON_LLID_TBL.macAddr`，无则回退 `BASE_MAC`） | `mtd4(ubi_device)` - `ubi_Config` - `config.xml`（`EPON_LLID_TBL` 为空链，回退 `BASE_MAC`） | `mtd4(ubi_device)` - `ubi_Config` - `config.xml`（`EPON_LLID_TBL.macAddr`，无则回退 `BASE_MAC`） | `mtd1(env)/mtd2(env2)` - `env` - `kp_ucaBaseMacAddr`（等于 `BASE_MAC`） |
+| `0x001020` | `0x10` | `PON_SN` | ASCII | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`GPON_SN`） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`GPON_SN`） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`GPON_SN`） | `mtd1(env)/mtd2(env2)` - `env` - `kp_szXponSN` |
+| `0x001030` | `0x20` | `DEVICE_SN` | ASCII | `0xFF` | `0xFF` | `0xFF` | `mtd1(env)/mtd2(env2)` - `env` - `kp_szSerialNumber` |
+| `0x002000` | `0x1000` | `WIFI_CAL_RADIO0`（5G `wlan0` 校准组装） | `TYFC0003`（284B） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml` | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`WIFI_SUPPORT=0`，两颗射频校准均已预置） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（5G `wlan0` 校准组装） | `0xFF` |
+| `0x003000` | `0x1000` | `WIFI_CAL_RADIO1`（2.4G `wlan1` 校准组装） | `TYFC0003`（284B） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml` | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`WIFI_SUPPORT=0`，两颗射频校准均已预置） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml` | `0xFF` |
+| `0x004000` | `0x0800` | `BOSA_CALIBRATION` | 二进制 | `mtd4(ubi_device)` - `ubi_Config` - `rtkbosa_k.bin`（1024B） | `mtd4(ubi_device)` - `ubi_Config` - `rtkbosa_k.bin`（1024B） | `0xFF` | `0xFF` |
+| `0x004800` | `0x0400` | `BOSA_OLT_CALIBRATION` | 二进制 | `mtd4(ubi_device)` - `ubi_Config` - `rtkoltbosa_k.bin`（588B） | `0xFF`（卷内无 `rtkoltbosa_k.bin`） | `0xFF` | `0xFF` |
+| `0x004C00` | `0x0080` | `FPGA_CIPHERTEXT` (FPGA密钥) | ASCII | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`HW_OLTFPGA_CIPHERTEXT`，无则 `0xFF`） | `0xFF`（`HW_OLTFPGA_CIPHERTEXT` 全零，视为未配置） | `0xFF` | `0xFF` |
+| `0x010000` | `0x7E0000` | `FPGA_IMAGE` | 二进制 | `mtd4(ubi_device)` - `ubi_fpga` - 卷原始内容（4317184B） | 超出 64 KiB 镜像范围（无 `ubi_fpga` 卷） | 超出 64 KiB 镜像范围 | 超出 64 KiB 镜像范围 |
 
 ## 刷入与注意事项
 
