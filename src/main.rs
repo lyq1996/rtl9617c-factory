@@ -165,6 +165,7 @@ mod tests {
                 .collect();
             for (model, required) in [
                 ("tianyi-tyfza1-2p5g", "--device"),
+                ("tianyi-tyfca1-2p5g", "--device"),
                 ("youhua-pt1500-h10-ct-2p5g", "--env"),
                 ("youhua-pt1570-h10-cu-2p5g", "--device"),
             ] {
