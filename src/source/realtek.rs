@@ -66,6 +66,47 @@ pub fn verify_backup_in_volume(
     Ok(())
 }
 
+fn non_empty_xml(xml: &str, name: &str) -> Option<String> {
+    optional_field(xml, name)
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn vendor_from_pon_sn(sn: &str) -> Option<String> {
+    let bytes = sn.as_bytes();
+    if bytes.len() == 12 && bytes[..4].iter().all(|b| b.is_ascii_graphic()) {
+        return std::str::from_utf8(&bytes[..4]).ok().map(str::to_string);
+    }
+    if bytes.len() == 16 && bytes.iter().all(u8::is_ascii_hexdigit) {
+        let mut decoded = [0u8; 4];
+        for i in 0..4 {
+            let pair = std::str::from_utf8(&bytes[i * 2..i * 2 + 2]).ok()?;
+            decoded[i] = u8::from_str_radix(pair, 16).ok()?;
+            if !decoded[i].is_ascii_graphic() {
+                return None;
+            }
+        }
+        return std::str::from_utf8(&decoded).ok().map(str::to_string);
+    }
+    None
+}
+
+fn format_omcc_version(raw: &str) -> Option<String> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let val = if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        u8::from_str_radix(hex, 16).ok()?
+    } else {
+        text.parse::<u8>().ok()?
+    };
+    if val == 0 {
+        return None;
+    }
+    Some(format!("0x{val:02x}"))
+}
+
 pub fn extract_wifi_sections(config: &ConfigFiles) -> Result<Vec<Section>, String> {
     let base_mac = mac::parse(&field(&config.hs, "ELAN_MAC_ADDR")?)?;
     mac::validate_unicast(base_mac)?;
@@ -81,8 +122,38 @@ pub fn extract_wifi_sections(config: &ConfigFiles) -> Result<Vec<Section>, Strin
         section_mac_count("BASE_MAC", base_mac, 3),
         section_mac("EPON_MAC", epon_mac),
     ];
-    if let Some(pon_sn) = optional_field(&config.hs, "GPON_SN").filter(|v| !v.is_empty()) {
-        out.push(section_string("PON_SN", &pon_sn)?);
+    let pon_sn = non_empty_xml(&config.hs, "GPON_SN");
+    if let Some(ref sn) = pon_sn {
+        out.push(section_string("PON_SN", sn)?);
+    }
+    if let Some(vendor_id) = non_empty_xml(&config.hs, "PON_VENDOR_ID")
+        .or_else(|| pon_sn.as_deref().and_then(vendor_from_pon_sn))
+    {
+        out.push(section_string("PON_VENDOR_ID", &vendor_id)?);
+    }
+    if let Some(oam_model) = non_empty_xml(&config.hs, "EPON_ONU_MODEL") {
+        out.push(section_string("OAM_MODEL", &oam_model)?);
+    }
+    if let Some(equipment_id) = non_empty_xml(&config.hs, "GPON_ONU_MODEL")
+        .or_else(|| non_empty_xml(&config.hs, "EPON_EXTONU_MODEL"))
+        .or_else(|| non_empty_xml(&config.hs, "HW_CWMP_PRODUCTCLASS"))
+    {
+        out.push(section_string("EQUIPMENT_ID", &equipment_id)?);
+    }
+    if let Some(hw_ver) = non_empty_xml(&config.hs, "HW_HWVER") {
+        out.push(section_string("HARDWARE_VERSION", &hw_ver)?);
+    }
+    if let Some(sw_ver) = non_empty_xml(&config.cs, "OMCI_SW_VER1")
+        .or_else(|| non_empty_xml(&config.cs, "OMCI_SW_VER2"))
+        .or_else(|| non_empty_xml(&config.cs, "PROVINCE_SW_VERSION"))
+    {
+        out.push(section_string("SOFTWARE_VERSION", &sw_ver)?);
+    }
+    if let Some(omcc_ver) = non_empty_xml(&config.cs, "OMCC_VER")
+        .as_deref()
+        .and_then(format_omcc_version)
+    {
+        out.push(section_string("OMCC_VERSION", &omcc_ver)?);
     }
     out.push(Section {
         name: "WIFI_CAL_RADIO0",

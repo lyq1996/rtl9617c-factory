@@ -42,6 +42,12 @@ rtl9617c-factory build --model youhua-pt1570-h10-cu-2p5g --device mtd4-ubi_devic
 | `0x001010` | `0x06` | `EPON_MAC` | 6B MAC | `mtd4(ubi_device)` - `ubi_Config` - `config.xml`（`EPON_LLID_TBL.macAddr`，无则回退 `BASE_MAC`） | `mtd4(ubi_device)` - `ubi_Config` - `config.xml`（`EPON_LLID_TBL` 为空链，回退 `BASE_MAC`） | `mtd4(ubi_device)` - `ubi_Config` - `config.xml`（`EPON_LLID_TBL.macAddr`，无则回退 `BASE_MAC`） | `mtd1(env)/mtd2(env2)` - `env` - `kp_ucaBaseMacAddr`（等于 `BASE_MAC`） |
 | `0x001020` | `0x10` | `PON_SN` | ASCII | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`GPON_SN`） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`GPON_SN`） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`GPON_SN`） | `mtd1(env)/mtd2(env2)` - `env` - `kp_szXponSN` |
 | `0x001030` | `0x20` | `DEVICE_SN` | ASCII | `0xFF` | `0xFF` | `0xFF` | `mtd1(env)/mtd2(env2)` - `env` - `kp_szSerialNumber` |
+| `0x001050` | `0x10` | `PON_VENDOR_ID` | ASCII | `config_hs.xml`（`PON_VENDOR_ID`，无则取 `GPON_SN` 前 4 字节） | 同左 | 同左 | `env` - `kp_szXponSN` 前 4 字节（无则取 `kp_szVendor`） |
+| `0x001060` | `0x10` | `OAM_MODEL` | ASCII | `config_hs.xml`（`EPON_ONU_MODEL`） | 同左 | 同左 | `env` - `kp_szOamModel`（无则由 `kp_szProductClass` 派生 4 字符） |
+| `0x001070` | `0x20` | `EQUIPMENT_ID` | ASCII | `config_hs.xml`（`GPON_ONU_MODEL` / `EPON_EXTONU_MODEL` / `HW_CWMP_PRODUCTCLASS`） | 同左 | 同左 | `env` - `kp_szProductClass` |
+| `0x001090` | `0x20` | `HARDWARE_VERSION` | ASCII | `config_hs.xml`（`HW_HWVER`） | 同左 | 同左 | `env` - `kp_szHwVersion` |
+| `0x0010B0` | `0x20` | `SOFTWARE_VERSION` | ASCII | `config.xml`（`OMCI_SW_VER1` / `OMCI_SW_VER2` / `PROVINCE_SW_VERSION`） | 同左 | 同左 | `env` - 当前激活 `sw_version0/1` |
+| `0x0010D0` | `0x10` | `OMCC_VERSION` | ASCII（`0xXX`） | `config.xml`（`OMCC_VER` 转十六进制，如 `0x80`） | 同左 | 同左 | `env` - `omcc_version`（无则 `0xFF`） |
 | `0x002000` | `0x1000` | `WIFI_CAL_RADIO0`（5G `wlan0` 校准组装） | `TYFC0003`（284B） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml` | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`WIFI_SUPPORT=0`，两颗射频校准均已预置） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（5G `wlan0` 校准组装） | `0xFF` |
 | `0x003000` | `0x1000` | `WIFI_CAL_RADIO1`（2.4G `wlan1` 校准组装） | `TYFC0003`（284B） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml` | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml`（`WIFI_SUPPORT=0`，两颗射频校准均已预置） | `mtd4(ubi_device)` - `ubi_Config` - `config_hs.xml` | `0xFF` |
 | `0x004000` | `0x0800` | `BOSA_CALIBRATION` | 二进制 | `mtd4(ubi_device)` - `ubi_Config` - `rtkbosa_k.bin`（1024B） | `mtd4(ubi_device)` - `ubi_Config` - `rtkbosa_k.bin`（1024B） | `0xFF` | `0xFF` |
@@ -52,7 +58,7 @@ rtl9617c-factory build --model youhua-pt1570-h10-cu-2p5g --device mtd4-ubi_devic
 ## 刷入与注意事项
 
 - **刷入方式**：将生成的 Factory bin 整体写入 UBI static 卷 `factory`（`ubiupdatevol` 或 U-Boot `ubi write`）。PT1570 可在 `rtl9617c-uboot`（`youhua-pt1570-h10-cu-2p5g`）的 Web 恢复页 **Factory** 上传完整 65,536 字节镜像（[卷定义](https://github.com/lyq1996/rtl9617c-uboot/blob/main/board/youhua/pt1570-h10-cu/layout.c) · [defconfig](https://github.com/lyq1996/rtl9617c-uboot/blob/main/configs/youhua-pt1570-h10-cu-2p5g_defconfig)）。
-- **收录范围**：只保留产线硬件身份与校准数据，不收录 LOID/PLOAM/OMCI、默认 SSID/密码等上层业务配置。
+- **收录范围**：保留产线硬件身份、PON 终端标识（Vendor ID / OAM Model / Equipment ID / 软硬件版本 / OMCC 版本）与校准数据，不收录 LOID/PLOAM 密码、默认 SSID/密码等用户业务配置。
 
 ## 扩展新机型
 
