@@ -38,10 +38,14 @@ fn parse(data: &[u8]) -> Option<(u8, BTreeMap<String, String>)> {
     let mut map = BTreeMap::new();
     for entry in body.split(|&b| b == 0) {
         if entry.is_empty() {
-            continue;
+            break;
         }
-        let text = std::str::from_utf8(entry).ok()?;
-        let (key, value) = text.split_once('=')?;
+        let Ok(text) = std::str::from_utf8(entry) else {
+            continue;
+        };
+        let Some((key, value)) = text.split_once('=') else {
+            continue;
+        };
         map.insert(key.to_string(), value.to_string());
     }
     if map.is_empty() {
@@ -54,6 +58,15 @@ fn parse(data: &[u8]) -> Option<(u8, BTreeMap<String, String>)> {
 mod tests {
     use super::*;
 
+    fn encode_raw(flags: u8, mut body: Vec<u8>) -> Vec<u8> {
+        body.push(0);
+        body.resize(64, 0xff);
+        let mut out = zlib(&body).to_le_bytes().to_vec();
+        out.push(flags);
+        out.extend_from_slice(&body);
+        out
+    }
+
     fn encode_env(flags: u8, vars: &[(&str, &str)]) -> Vec<u8> {
         let mut body = Vec::new();
         for (k, v) in vars {
@@ -62,11 +75,7 @@ mod tests {
             body.extend_from_slice(v.as_bytes());
             body.push(0);
         }
-        body.resize(64, 0);
-        let mut out = zlib(&body).to_le_bytes().to_vec();
-        out.push(flags);
-        out.extend_from_slice(&body);
-        out
+        encode_raw(flags, body)
     }
 
     #[test]
@@ -77,6 +86,13 @@ mod tests {
         corrupt[0] ^= 0xff;
         let set = load(&[&low, &high, &corrupt]).unwrap();
         assert_eq!(set.get("k"), Some("new"));
+    }
+
+    #[test]
+    fn skips_malformed_entries() {
+        let raw = encode_raw(1, b"/* FLASh_LAYOUT */\0k=v\0\xff\xfe\0".to_vec());
+        let set = load(&[&raw]).unwrap();
+        assert_eq!(set.get("k"), Some("v"));
     }
 
     #[test]
