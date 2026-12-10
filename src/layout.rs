@@ -20,6 +20,12 @@ pub const FIELDS: &[Field] = &[
     Field { name: "EPON_MAC", offset: 0x1010, capacity: 0x06, kind: FieldKind::Mac },
     Field { name: "PON_SN", offset: 0x1020, capacity: 0x10, kind: FieldKind::Ascii },
     Field { name: "DEVICE_SN", offset: 0x1030, capacity: 0x20, kind: FieldKind::Ascii },
+    Field { name: "PON_VENDOR_ID", offset: 0x1050, capacity: 0x10, kind: FieldKind::Ascii },
+    Field { name: "OAM_MODEL", offset: 0x1060, capacity: 0x10, kind: FieldKind::Ascii },
+    Field { name: "EQUIPMENT_ID", offset: 0x1070, capacity: 0x20, kind: FieldKind::Ascii },
+    Field { name: "HARDWARE_VERSION", offset: 0x1090, capacity: 0x20, kind: FieldKind::Ascii },
+    Field { name: "SOFTWARE_VERSION", offset: 0x10B0, capacity: 0x20, kind: FieldKind::Ascii },
+    Field { name: "OMCC_VERSION", offset: 0x10D0, capacity: 0x10, kind: FieldKind::Ascii },
     Field { name: "WIFI_CAL_RADIO0", offset: 0x2000, capacity: 0x1000, kind: FieldKind::Bytes },
     Field { name: "WIFI_CAL_RADIO1", offset: 0x3000, capacity: 0x1000, kind: FieldKind::Bytes },
     Field { name: "BOSA_CALIBRATION", offset: 0x4000, capacity: 0x0800, kind: FieldKind::Bytes },
@@ -187,6 +193,26 @@ mod tests {
         assert_eq!(format_section(&mac_cnt).unwrap(), "d0:5b:cb:9c:9b:f0 (count=3)");
         let sn = section_string("PON_SN", "TYZDD0046AB9").unwrap();
         assert_eq!(format_section(&sn).unwrap(), "TYZDD0046AB9");
+    }
+
+    #[test]
+    fn places_pon_identity_fields_at_0x1050() {
+        let sections = vec![
+            section_string("PON_VENDOR_ID", "TYZD").unwrap(),
+            section_string("OAM_MODEL", "FZA1").unwrap(),
+            section_string("EQUIPMENT_ID", "TYFZA1").unwrap(),
+            section_string("HARDWARE_VERSION", "V1.0.0").unwrap(),
+            section_string("SOFTWARE_VERSION", "V1.0.4").unwrap(),
+            section_string("OMCC_VERSION", "0x80").unwrap(),
+        ];
+        let image = build(0x2000, &sections).unwrap();
+        assert_eq!(&image[0x1050..0x1055], b"TYZD\0");
+        assert_eq!(image[0x1055], 0xff);
+        assert_eq!(&image[0x1060..0x1065], b"FZA1\0");
+        assert_eq!(&image[0x1070..0x1077], b"TYFZA1\0");
+        assert_eq!(&image[0x1090..0x1097], b"V1.0.0\0");
+        assert_eq!(&image[0x10B0..0x10B7], b"V1.0.4\0");
+        assert_eq!(&image[0x10D0..0x10D5], b"0x80\0");
     }
 
     #[test]
