@@ -57,6 +57,10 @@ fn format_omcc_version(raw: &str) -> Option<String> {
 }
 
 pub fn extract(env: &EnvSet) -> Result<Vec<Section>, String> {
+    extract_with_base_mac(env).map(|(_, sections)| sections)
+}
+
+pub fn extract_with_base_mac(env: &EnvSet) -> Result<([u8; 6], Vec<Section>), String> {
     let required = ["kp_ucaBaseMacAddr", "kp_ulNumMacAddrs", "kp_szXponSN"];
     for key in required {
         if env.get(key).is_none() {
@@ -113,7 +117,7 @@ pub fn extract(env: &EnvSet) -> Result<Vec<Section>, String> {
     {
         out.push(section_string("OMCC_VERSION", &omcc_ver)?);
     }
-    Ok(out)
+    Ok((base_mac, out))
 }
 
 #[cfg(test)]
