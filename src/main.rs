@@ -48,6 +48,12 @@ fn extract(
     } else {
         None
     };
+    let static_conf = if model.requires_static_conf {
+        let raw = read_file(&arg_value(args, "--static-conf")?)?;
+        Some(env::load_static_conf(&raw)?)
+    } else {
+        None
+    };
     let device = if model.requires_device {
         let raw = read_file(&arg_value(args, "--device")?)?;
         Some(ubi::parse(&raw)?)
@@ -56,6 +62,7 @@ fn extract(
     };
     let input = profile::Input {
         env: env.as_ref(),
+        static_conf: static_conf.as_ref(),
         device: device.as_ref(),
     };
     let sections = (model.extract)(&input)?;
@@ -118,15 +125,21 @@ fn run(args: &[String]) -> Result<String, String> {
                 .filter(|model| model.requires_env)
                 .map(|model| model.name)
                 .collect();
+            let static_conf_models: Vec<_> = profile::MODELS
+                .iter()
+                .filter(|model| model.requires_static_conf)
+                .map(|model| model.name)
+                .collect();
             let device_models: Vec<_> = profile::MODELS
                 .iter()
                 .filter(|model| model.requires_device)
                 .map(|model| model.name)
                 .collect();
             Err(format!(
-                "usage: rtl9617c-factory <build|dump> --model <{}> [--env <file> [--env2 <file>]] [--device <file>] [-o <out.bin>]\n--env required: {}\n--device required: {}",
+                "usage: rtl9617c-factory <build|dump> --model <{}> [--env <file> [--env2 <file>]] [--static-conf <file>] [--device <file>] [-o <out.bin>]\n--env required: {}\n--static-conf required: {}\n--device required: {}",
                 models.join("|"),
                 env_models.join(", "),
+                static_conf_models.join(", "),
                 device_models.join(", ")
             ))
         }
@@ -165,9 +178,17 @@ mod tests {
                 .collect();
             for (model, required) in [
                 ("tianyi-tyfza1-2p5g", "--device"),
+                ("tianyi-tyfza1-4ge", "--device"),
+                ("tianyi-tyfza1-2p5g-asic", "--device"),
+                ("tianyi-tyfza1-4ge-asic", "--device"),
                 ("tianyi-tyfca1-2p5g", "--device"),
                 ("youhua-pt1500-h10-ct-2p5g", "--env"),
+                ("youhua-pt1500-h10-2p5g", "--env"),
+                ("youhua-pt1500-h01-2p5g", "--env"),
                 ("youhua-pt1570-h10-cu-2p5g", "--device"),
+                ("youhua-pt1570-h10-ct-2p5g", "--env"),
+                ("youhua-pt1570-r10-4ge", "--device"),
+                ("youhua-pt1570-r10-cu-4ge", "--device"),
             ] {
                 args[2] = model.to_string();
                 assert_eq!(
@@ -176,5 +197,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn pt1570_h10_ct_requires_static_conf_after_env() {
+        let mut body = b"kp_ucaBaseMacAddr=fc:34:e2:d0:4c:2c\0kp_ulNumMacAddrs=11\0kp_szXponSN=YHTCE2D04C2C\0\0".to_vec();
+        body.resize(128, 0xff);
+        let mut env_bytes = crc::zlib(&body).to_le_bytes().to_vec();
+        env_bytes.push(1);
+        env_bytes.extend_from_slice(&body);
+
+        let path = std::env::temp_dir().join(format!(
+            "rtl9617c-factory-ct-env-{}.bin",
+            std::process::id()
+        ));
+        std::fs::write(&path, &env_bytes).unwrap();
+        let args = vec![
+            "dump".to_string(),
+            "--model".to_string(),
+            "youhua-pt1570-h10-ct-2p5g".to_string(),
+            "--env".to_string(),
+            path.to_string_lossy().into_owned(),
+        ];
+        let err = run(&args).unwrap_err();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(err, "missing required argument --static-conf <file>");
     }
 }

@@ -35,35 +35,35 @@ pub fn load_config(device: &UbiImage) -> Result<ConfigFiles, String> {
     Ok(ConfigFiles { files, hs, cs })
 }
 
-pub fn verify_backup_in_config(config: &ConfigFiles, name: &str) -> Result<(), String> {
+pub fn warn_backup_in_config(config: &ConfigFiles, name: &str) {
     if config
         .files
         .get(name)
         .is_some_and(|copy| copy != config.hs.as_bytes())
     {
-        return Err(format!("hardware configuration copy {name} in {CONFIG_VOLUME} disagrees"));
+        eprintln!(
+            "warning: hardware configuration copy {name} in {CONFIG_VOLUME} disagrees; using {HS_CONFIG_FILE}"
+        );
     }
-    Ok(())
 }
 
-pub fn verify_backup_in_volume(
+pub fn warn_backup_in_volume(
     device: &UbiImage,
     volume_name: &str,
     file_name: &str,
     hs: &str,
-) -> Result<(), String> {
+) {
     if let Some(volume) = device.volumes.get(volume_name) {
         match ubifs::extract_root_file(&volume.lebs, file_name) {
             Ok(Some(copy)) if copy != hs.as_bytes() => {
-                return Err(format!(
-                    "hardware configuration copy {file_name} in {volume_name} disagrees"
-                ));
+                eprintln!(
+                    "warning: hardware configuration copy {file_name} in {volume_name} disagrees; using {HS_CONFIG_FILE}"
+                );
             }
             Ok(_) => {}
             Err(error) => eprintln!("warning: cannot read {file_name} in {volume_name}: {error}"),
         }
     }
-    Ok(())
 }
 
 fn non_empty_xml(xml: &str, name: &str) -> Option<String> {

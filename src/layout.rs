@@ -28,7 +28,7 @@ pub const FIELDS: &[Field] = &[
     Field { name: "OMCC_VERSION", offset: 0x10D0, capacity: 0x10, kind: FieldKind::Ascii },
     Field { name: "WIFI_CAL_RADIO0", offset: 0x2000, capacity: 0x1000, kind: FieldKind::Bytes },
     Field { name: "WIFI_CAL_RADIO1", offset: 0x3000, capacity: 0x1000, kind: FieldKind::Bytes },
-    Field { name: "BOSA_CALIBRATION", offset: 0x4000, capacity: 0x0800, kind: FieldKind::Bytes },
+    Field { name: "BOSA_CALIBRATION", offset: 0x4000, capacity: 0x0400, kind: FieldKind::Bytes },
     Field { name: "BOSA_OLT_CALIBRATION", offset: 0x4800, capacity: 0x0400, kind: FieldKind::Bytes },
     Field { name: "FPGA_CIPHERTEXT", offset: 0x4C00, capacity: 0x0080, kind: FieldKind::Ascii },
     Field { name: "FPGA_IMAGE", offset: 0x10000, capacity: 0x7E0000, kind: FieldKind::Bytes },
@@ -220,6 +220,20 @@ mod tests {
         assert!(build(
             0x2000,
             &[Section { name: "UNKNOWN", data: vec![0x41; 4] }]
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn enforces_bosa_calibration_dts_capacity() {
+        assert!(build(
+            0x5000,
+            &[Section { name: "BOSA_CALIBRATION", data: vec![0x55; 0x400] }]
+        )
+        .is_ok());
+        assert!(build(
+            0x5000,
+            &[Section { name: "BOSA_CALIBRATION", data: vec![0x55; 0x401] }]
         )
         .is_err());
     }

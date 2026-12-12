@@ -11,35 +11,44 @@ const NODE_HEADER: usize = 24;
 const PAGE_SIZE: usize = 4096;
 
 fn le16(d: &[u8], offset: usize) -> Result<u16, String> {
+    let end = offset.checked_add(2).ok_or("UBIFS node offset overflow")?;
     let raw = d
-        .get(offset..offset + 2)
+        .get(offset..end)
         .ok_or("image truncated in UBIFS node")?;
     Ok(u16::from_le_bytes(raw.try_into().unwrap()))
 }
 
 fn le32(d: &[u8], offset: usize) -> Result<u32, String> {
+    let end = offset.checked_add(4).ok_or("UBIFS node offset overflow")?;
     let raw = d
-        .get(offset..offset + 4)
+        .get(offset..end)
         .ok_or("image truncated in UBIFS node")?;
     Ok(u32::from_le_bytes(raw.try_into().unwrap()))
 }
 
 fn le64(d: &[u8], offset: usize) -> Result<u64, String> {
+    let end = offset.checked_add(8).ok_or("UBIFS node offset overflow")?;
     let raw = d
-        .get(offset..offset + 8)
+        .get(offset..end)
         .ok_or("image truncated in UBIFS node")?;
     Ok(u64::from_le_bytes(raw.try_into().unwrap()))
 }
 
 fn node(d: &[u8], offset: usize) -> Result<&[u8], String> {
+    let header_end = offset
+        .checked_add(NODE_HEADER)
+        .ok_or("UBIFS node header offset overflow")?;
     let header = d
-        .get(offset..offset + NODE_HEADER)
+        .get(offset..header_end)
         .ok_or("UBIFS node truncated")?;
     if le32(header, 0)? != UBIFS_MAGIC {
         return Err("invalid UBIFS node magic".into());
     }
     let len = le32(header, 16)? as usize;
-    let full = d.get(offset..offset + len).ok_or("UBIFS node truncated")?;
+    let full_end = offset
+        .checked_add(len)
+        .ok_or("UBIFS node length overflow")?;
+    let full = d.get(offset..full_end).ok_or("UBIFS node truncated")?;
     if full.len() < NODE_HEADER {
         return Err("invalid UBIFS node length".into());
     }
@@ -153,7 +162,11 @@ fn extract_files(lebs: &[Vec<u8>], root_file: Option<&str>) -> Result<Files, Str
         match n[NODE_HEADER - 4] {
             9 => {
                 let count = le16(n, 24)? as usize;
-                if n.len() != 28 + count * 20 {
+                let expected = count
+                    .checked_mul(20)
+                    .and_then(|bytes| 28usize.checked_add(bytes))
+                    .ok_or("UBIFS index branch layout overflow")?;
+                if n.len() != expected {
                     return Err("unsupported UBIFS index branch layout".into());
                 }
                 for branch in n[28..].chunks_exact(20) {
@@ -166,13 +179,18 @@ fn extract_files(lebs: &[Vec<u8>], root_file: Option<&str>) -> Result<Files, Str
             }
             0 => {
                 if le32(n, 104)? & 0xf000 == 0x8000 {
-                    sizes.insert(le32(n, 24)? as u64, le64(n, 48)? as usize);
+                    let file_size = usize::try_from(le64(n, 48)?)
+                        .map_err(|_| "UBIFS inode size exceeds addressable range")?;
+                    sizes.insert(le32(n, 24)? as u64, file_size);
                 }
             }
             2 => {
                 let parent = le32(n, 24)? as u64;
                 let nlen = le16(n, 50)? as usize;
-                let name = valid_name(n.get(56..56 + nlen).ok_or("UBIFS dent name truncated")?)?;
+                let name_end = 56usize
+                    .checked_add(nlen)
+                    .ok_or("UBIFS dent name length overflow")?;
+                let name = valid_name(n.get(56..name_end).ok_or("UBIFS dent name truncated")?)?;
                 let ino = le64(n, 40)?;
                 dents.insert((parent, name), ino);
             }
@@ -235,7 +253,10 @@ fn build_files(
                             le16(n, 44)?,
                         )?;
                         let count = decoded.len().min(size - start);
-                        out[start..start + count].copy_from_slice(&decoded[..count]);
+                        let end = start
+                            .checked_add(count)
+                            .ok_or("UBIFS block end offset overflow")?;
+                        out[start..end].copy_from_slice(&decoded[..count]);
                     }
                     files.insert(path, out);
                 }
@@ -272,5 +293,15 @@ mod tests {
             build_files(&dents, &sizes, &chunks, None).unwrap_err(),
             "unrelated.bin exceeds the size limit"
         );
+    }
+
+    #[test]
+    fn node_rejects_overflowing_offsets_and_lengths() {
+        let mut buf = vec![0u8; 64];
+        buf[8..12].copy_from_slice(&UBIFS_MAGIC.to_le_bytes());
+        buf[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(node(&buf, 8).is_err());
+        assert!(node(&buf, usize::MAX - 4).is_err());
+        assert!(le32(&buf, usize::MAX - 2).is_err());
     }
 }
